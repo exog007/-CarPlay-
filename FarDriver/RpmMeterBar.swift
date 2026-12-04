@@ -26,11 +26,22 @@ struct RpmMeterBar: View {
     /// 爆闪相位 0~1
     let flash: Double
 
+    /// 自检动画中
+    let bootAnimating: Bool
+    /// 自检进度 0~1（三角波）
+    let bootProgress: Double
+
     let amber: Color
     let red: Color
 
-    /// 当前比例 0~1
+    /// 当前显示比例 0~1
+    ///
+    /// 自检时按动画进度走（0 → 满 → 0），
+    /// 平时跟随平滑器。
     private var ratio: Double {
+        if bootAnimating {
+            return min(max(bootProgress, 0), 1)
+        }
         guard scaleMax > 0 else { return 0 }
         return min(max(smoother.value / scaleMax, 0), 1)
     }

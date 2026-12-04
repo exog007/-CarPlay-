@@ -383,6 +383,9 @@ struct SportDashView: View {
                 bootTimer = nil
                 bootAnimating = false
                 bootProgress = 0
+                // 自检结束立刻把平滑值对齐当前真实转速，
+                // 避免从满量程（或 0）慢慢滑到真实值
+                rpmSmoother.snap(to: targetRpm)
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -788,6 +791,9 @@ struct SportDashView: View {
                     scaleMax: rpmStore.current.scaleMax,
                     redlineConfig: redlineStore.config,
                     flash: redlineFlash,
+                    // 自检时需要这些才动得起来
+                    bootAnimating: bootAnimating,
+                    bootProgress: bootProgress,
                     amber: amber,
                     red: red
                 )
