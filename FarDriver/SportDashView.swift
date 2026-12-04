@@ -1527,7 +1527,12 @@ struct SportDashView: View {
                     bottomCell("负荷", obdLoadText, "%", amber)
                 }
                 divider
-                bottomCell("怠速油耗", obdIdleFuelText, "L/h", themeMgr.color(.ok))
+                // 摩托车显示「小计里程的平均油耗」，其它 OBD 显示怠速油耗
+                if dataSource == .motorcycle {
+                    bottomCell("油耗", trip.consumptionText, "L/100", amber)
+                } else {
+                    bottomCell("怠速油耗", obdIdleFuelText, "L/h", themeMgr.color(.ok))
+                }
             } else {
                 // ── 远驱模式：电动车数据 ──
                 bottomCell("电压", String(format: "%.1f", mgr.data.voltage), "V",
