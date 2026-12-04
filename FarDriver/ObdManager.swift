@@ -1157,7 +1157,12 @@ final class ObdManager: NSObject, ObservableObject {
             // ── 串行协议（KWP / ISO9141 / J1850）──
             steps.append(("ATH0", 1.2))     // 关 CAN 头（串行协议不需要）
             steps.append(("ATS0", 1.2))     // 关空格，简化解析
-            steps.append(("ATAT1", 1.5))    // 自适应计时，慢 ECU 必需
+            // ⚠️ 不用 ATAT1（自适应计时）：
+            //    它会让 ELM327 按最慢的 ECU 设超时，每条命令白等 200ms+。
+            //    改用固定计时 + 显式 ATST，把超时压到刚好够用的水平。
+            //    摩托 KWP2000 实测响应 60~120ms，给 32 = 32×4ms = 128ms。
+            steps.append(("ATAT0", 1.2))    // 固定计时
+            steps.append(("ATST32", 1.2))   // 128ms 超时（KWP 够用）
             steps.append(("ATSP\(proto)", 3.0))
             steps.append(("ATI", 1.5))
             steps.append(("ATRV", 1.2))
@@ -1459,6 +1464,8 @@ final class ObdManager: NSObject, ObservableObject {
         ///
         /// 这样 2S 的带宽能真正发挥出来，而老适配器也不会被拖垮。
         static var dashInterval: TimeInterval {
+            // 摩托是串行协议，带宽极紧：其它项 15 秒一刷，几乎全给转速
+            if DataSource.current == .motorcycle { return 15.0 }
             // 手动选了型号就用型号参数
             let manual = AdapterModel.current.dashInterval
             if manual > 0 { return manual }
