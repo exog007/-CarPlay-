@@ -1376,6 +1376,36 @@ final class ObdManager: NSObject, ObservableObject {
     /// 每个 code 上次读取成功的时间
     private var lastReadAt: [String: Date] = [:]
 
+    /// 最近 N 次请求的往返时间（毫秒），用来判断适配器快不快
+    private var rttSamples: [Double] = []
+    /// 平滑后的往返时间（毫秒），0 表示还没数据
+    /// 平滑后的往返时间（毫秒），0 表示还没数据
+    /// 用 static 方便 PidPriority 读取
+    private static var sharedRttMs: Double = 0
+    var avgRttMs: Double { Self.sharedRttMs }
+
+    /// 记录一次往返
+    private func recordRTT(_ ms: Double) {
+        // 只收合理范围（10~2000ms）
+        guard ms > 5, ms < 2000 else { return }
+        rttSamples.append(ms)
+        if rttSamples.count > 20 { rttSamples.removeFirst() }
+        let sum = rttSamples.reduce(0, +)
+        Self.sharedRttMs = sum / Double(rttSamples.count)
+    }
+
+    /// 适配器有多快（0 = 慢，1 = 快）
+    ///
+    ///   RTT 20ms → 1.0（很快，如 iCar Pro 2S）
+    ///   RTT 60ms → 0.7（老款 iCar Pro）
+    ///   RTT 150ms → 0.2（KWP 老车）
+    private var adapterSpeedScore: Double {
+        guard avgRttMs > 0 else { return 0.5 }   // 还没测出来，用中等
+        // 20ms 满分，200ms 归零
+        let score = (200.0 - avgRttMs) / 180.0
+        return max(0.05, min(1.0, score))
+    }
+
     /// 各优先级的最小刷新间隔（秒）
     ///
     ///   · 转速：最快，每轮都问
@@ -1404,15 +1434,35 @@ final class ObdManager: NSObject, ObservableObject {
         /// 摩托的 KWP2000 是串行协议，一条命令要 80~150ms，
         /// 时间片太紧会把转速拖慢，所以摩托放慢到 0.8 秒。
         static var speedInterval: TimeInterval {
-            DataSource.current == .motorcycle ? 0.8 : 0.4
+            if DataSource.current == .motorcycle {
+                // 摩托固定 GPS，不查 OBD 车速，这个值用不到
+                return 0.8
+            }
+            let rtt = ObdManager.shared.avgRttMs
+            if rtt <= 0 { return 0.4 }
+            if rtt < 30  { return 0.15 }      // 快适配器：车速也能高频
+            if rtt < 60  { return 0.3 }
+            if rtt < 120 { return 0.6 }
+            return 1.0
         }
 
         /// 其它仪表项（电压/水温/进气/节气门/点火/怠速油耗）
         ///
-        /// 仪表页只要求「转速实时」，其余数据变了也不影响驾驶判断，
-        /// 统一 10 秒一刷，把几乎全部时间片让给转速。
-        /// （进 OBD2 数据页时 fullPolling=true，会改成高频读取）
-        static let dashInterval: TimeInterval = 10.0
+        /// 自适应：由适配器的实测往返时间决定
+        ///   · 快适配器（RTT<30ms，如 iCar Pro 2S）→ 1.2 秒一刷
+        ///   · 中等（RTT≈60ms，老款 iCar Pro）    → 3 秒一刷
+        ///   · 慢（RTT>150ms，KWP 老车）          → 10 秒一刷
+        ///
+        /// 这样 2S 的带宽能真正发挥出来，而老适配器也不会被拖垮。
+        static var dashInterval: TimeInterval {
+            // 用共享实例的实测往返时间决定
+            let rtt = ObdManager.shared.avgRttMs
+            if rtt <= 0 { return 3.0 }        // 还没测出来，给中等
+            if rtt < 30  { return 1.2 }       // 快适配器（2S）→ 1.2 秒
+            if rtt < 60  { return 2.0 }       // 中等 → 2 秒
+            if rtt < 120 { return 4.0 }       // 偏慢 → 4 秒
+            return 10.0                       // 很慢（KWP）→ 10 秒
+        }
 
         /// 燃油消耗率的间隔（20 秒）
         ///
@@ -1422,7 +1472,12 @@ final class ObdManager: NSObject, ObservableObject {
 
         /// 全量模式下后台数据的间隔（数据页里才用）
         static var extraInterval: TimeInterval {
-            DataSource.current == .motorcycle ? 8.0 : 5.0
+            let rtt = ObdManager.shared.avgRttMs
+            if rtt <= 0 { return 5.0 }
+            if rtt < 30  { return 2.0 }       // 2S：2 秒轮一遍所有 PID
+            if rtt < 60  { return 3.0 }
+            if rtt < 120 { return 5.0 }
+            return 8.0
         }
     }
 
@@ -1488,9 +1543,21 @@ final class ObdManager: NSObject, ObservableObject {
             let dashSet = Set(Self.dashCodes)
             let extras = pool.filter { !dashSet.contains($0) && alive($0) }
 
+            // 一次取几条也看适配器速度：
+            //   2S（RTT<30ms）→ 一次 8 条，很快填满网格
+            //   老款（RTT≈60ms）→ 3 条
+            //   慢车（RTT>120ms）→ 2 条
+            let rtt = Self.sharedRttMs
+            let maxPerCycle: Int
+            if rtt <= 0        { maxPerCycle = 3 }
+            else if rtt < 30   { maxPerCycle = 8 }
+            else if rtt < 60   { maxPerCycle = 5 }
+            else if rtt < 120  { maxPerCycle = 3 }
+            else               { maxPerCycle = 2 }
+
             var picked = 0
             for c in extras {
-                guard picked < 3 else { break }
+                guard picked < maxPerCycle else { break }
                 if due(c, PidPriority.extraInterval) {
                     batch.append(c)
                     picked += 1
@@ -1521,8 +1588,14 @@ final class ObdManager: NSObject, ObservableObject {
             ? (isLast ? 1.5 : 0.8)
             : (isLast ? 1.0 : 0.5)
 
+        let sentAt = Date()
         send(cmd, timeout: timeout) { [weak self] bytes in
             guard let self else { return }
+
+            // 记录往返时间（只记成功的）
+            if let b = bytes, !b.isEmpty {
+                self.recordRTT(Date().timeIntervalSince(sentAt) * 1000)
+            }
 
             // ── ATRV：文本响应 "13.2V" ──
             if code == "0142" {
