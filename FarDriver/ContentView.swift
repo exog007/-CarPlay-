@@ -862,8 +862,25 @@ struct SettingsView: View {
     @AppStorage("speedSource.ym") private var speedSourceYm: SpeedSource = .obd
     @AppStorage("speedSource.moto") private var speedSourceMoto: SpeedSource = .obd
 
+    /// 设置页里可见的数据源
+    ///
+    /// ymobd 暂时隐藏：适配器换成 iCar Pro 2S 后走标准 OBD2 即可，
+    /// 那个模式是给老的特殊适配器（B02-Z）用的。
+    /// 想恢复就把这里改回 DataSource.allCases。
+    private var visibleDataSources: [DataSource] {
+        DataSource.allCases.filter { $0 != .obdYmobd }
+    }
+
     /// 适配器型号（影响轮询频率）
     @AppStorage("adapterModel") private var adapterModel: AdapterModel = .auto
+
+    /// 启动时如果选的是已隐藏的 ymobd，自动切回标准 OBD2
+    private func migrateHiddenSource() {
+        if dataSource == .obdYmobd {
+            DataSource.current = .obd2
+            dataSource = .obd2
+        }
+    }
 
     /// GPS 刷新率档位（全局设置，不分数据源）
     @AppStorage("gpsRefreshRate") private var gpsRefreshRate: GpsRefreshRate = .fast
@@ -1180,7 +1197,9 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    ForEach(DataSource.allCases) { src in
+                    // ymobd 数据源暂时隐藏（适配器已换成 iCar Pro 2S，走标准模式即可）
+                    // 想恢复就把 visibleDataSources 改回 DataSource.allCases
+                    ForEach(visibleDataSources) { src in
                         Button {
                             switchDataSource(to: src)
                         } label: {
@@ -1211,7 +1230,7 @@ struct SettingsView: View {
                 } header: {
                     Text("数据源")
                 } footer: {
-                    Text("只启用一个数据源，避免两个蓝牙设备抢连接。\n\n· 远驱：电动车/电摩，读控制器数据\n· OBD2（汽车）：用 ELM327 适配器读汽车数据，默认自动选协议\n· OBD2（摩托车）：同一套 ELM327，但默认用 KWP2000，适配器记忆和主题独立\n\n适配器必须是 BLE 版，经典蓝牙版 iOS 连不上。切换后会自动断开另一个数据源。")
+                    Text("只启用一个数据源，避免两个蓝牙设备抢连接。\n\n· 远驱：电动车/电摩，读控制器数据\n· OBD2（汽车）：用 ELM327 适配器读汽车数据，支持 Vgate iCar Pro / iCar Pro 2S\n· OBD2（摩托车）：同一套适配器，默认用 KWP2000，适配器记忆和主题独立\n\n适配器必须是 BLE 版（4.0+），经典蓝牙版 iOS 连不上。切换后会自动断开另一个数据源。")
                 }
 
                 // OBD2 专属设置（只在 OBD2 模式下显示）
@@ -2029,6 +2048,10 @@ struct SettingsView: View {
                 url = mgr.serverBaseURL
                 // 设置页不需要 60Hz 的实时速度，挂起平滑定时器省性能
                 gps.pauseSmoothing()
+            }
+            .onAppear {
+                // 如果选的是已隐藏的 ymobd，自动切回标准 OBD2
+                migrateHiddenSource()
             }
             .onChange(of: gpsRefreshRate) { _, _ in
                 // 刷新率档位变了，重建平滑定时器让新频率立刻生效
