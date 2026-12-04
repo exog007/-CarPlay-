@@ -26,9 +26,10 @@ final class RpmSmoother: ObservableObject {
     ///
     ///   0.28 → 60Hz 下约 0.12 秒追到 90%
     ///   大跳变时用 0.45，反应更快
-    /// 30Hz 下每帧追多一点，等效响应速度和 60Hz@0.28 一致
-    private let factorSmall: Double = 0.45
-    private let factorBig: Double = 0.62
+    /// 60Hz 下每帧追 0.30，约 0.08 秒追到 90%
+    /// 大跳变时 0.50，约 0.04 秒
+    private let factorSmall: Double = 0.30
+    private let factorBig: Double = 0.50
     /// 多大的跳变算「大」
     private let bigJump: Double = 3000
 

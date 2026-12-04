@@ -420,12 +420,14 @@ struct SportDashView: View {
         guard rpmSmoothTimer == nil else { return }
         // 30Hz 足够：肉眼分辨不出 30 和 60 的差别，
         // 但 body 重绘次数减半，转速条就不会一顿一顿了
-        let t = Timer(timeInterval: 1.0 / 30.0, repeats: true) { _ in
+        // 60Hz：和屏幕刷新对齐，最流畅
+        let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { _ in
             // 自检动画期间由动画自己驱动，不做平滑
             if bootAnimating { return }
             rpmSmoother.tick(target: targetRpm)
         }
-        t.tolerance = 0.003
+        // 容差 0：宁可准点也不要系统合并唤醒（合并会造成肉眼可见的顿挫）
+        t.tolerance = 0
         RunLoop.main.add(t, forMode: .common)
         rpmSmoothTimer = t
     }
@@ -749,12 +751,15 @@ struct SportDashView: View {
                     .tracking(0.8)
                     .foregroundStyle(amber.opacity(0.7))
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
-                    Text("\(Int(displayRpmValue.rounded()))")
-                        .font(.system(size: 30, weight: .heavy, design: .monospaced))
-                        .foregroundStyle(amber)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
+                    // 数字也独立成视图，只跟随 smoother 刷新
+                    RpmNumberText(
+                        smoother: rpmSmoother,
+                        bootAnimating: bootAnimating,
+                        bootProgress: bootProgress,
+                        scaleMax: rpmStore.current.scaleMax,
+                        fontSize: 30,
+                        color: amber
+                    )
                     Text("rpm")
                         .font(.system(size: 9))
                         .foregroundStyle(amber.opacity(0.6))
@@ -777,70 +782,15 @@ struct SportDashView: View {
                 // 所以看起来一顿一顿。
                 //
                 // Canvas 是「立即绘制」，不进布局系统，60Hz 改动也不卡。
-                Canvas { ctx, size in
-                    let w = size.width
-                    let h = size.height
-                    let ratio = min(max(rpmRatio, 0), 1)
-                    let fillW = w * ratio
-
-                    // 是否顶满在爆闪
-                    let rcfg = redlineStore.config
-                    let flashing = rcfg.enabled && ratio >= rcfg.threshold
-                    let flash = redlineFlash          // 0~1 三角波
-                    let k = rcfg.intensity            // 强度系数 0~1
-
-                    // ① 底色（爆闪时整体泛红）
-                    let baseAlpha: Double = flashing ? 0.12 + flash * 0.30 * k : 0.12
-                    let baseColor: Color = flashing ? red : amber
-                    ctx.fill(Path(CGRect(x: 0, y: 0, width: w, height: h)),
-                             with: .color(baseColor.opacity(baseAlpha)))
-
-                    // ② 红区（右侧 25%，爆闪时更亮）
-                    let zoneAlpha: Double = flashing ? 0.22 + flash * 0.35 * k : 0.22
-                    ctx.fill(Path(CGRect(x: w * 0.75, y: 0, width: w * 0.25, height: h)),
-                             with: .color(red.opacity(zoneAlpha)))
-
-                    // ③ 已填部分（爆闪时红白交替）
-                    if fillW > 0 {
-                        let fillColor: Color
-                        if flashing {
-                            // 白热：强度越高越白
-                            let white = flash > 0.55
-                            if white {
-                                // 从纯红到近白，按强度插值
-                                fillColor = Color(red: 1.0,
-                                                  green: 1.0 - 0.15 * (1 - k),
-                                                  blue: 1.0 - 0.15 * (1 - k))
-                            } else {
-                                fillColor = red
-                            }
-                        } else {
-                            fillColor = ratio > 0.85 ? red : amber
-                        }
-                        ctx.fill(Path(CGRect(x: 0, y: 0, width: fillW, height: h)),
-                                 with: .color(fillColor))
-                    }
-
-                    // ④ 分隔条（20 段，一次画完）
-                    let segCount = 20
-                    let segW = w / CGFloat(segCount)
-                    for i in 1..<segCount {
-                        let x = segW * CGFloat(i)
-                        ctx.fill(Path(CGRect(x: x - 1, y: 0, width: 2, height: h)),
-                                 with: .color(Color.black.opacity(0.85)))
-                    }
-
-                    // ⑤ 爆闪时加一圈外发光描边
-                    if flashing {
-                        let glowW = 1.0 + flash * 2.5 * k
-                        ctx.stroke(
-                            Path(CGRect(x: glowW / 2, y: glowW / 2,
-                                        width: w - glowW, height: h - glowW)),
-                            with: .color(red.opacity((0.35 + flash * 0.55) * k)),
-                            lineWidth: glowW
-                        )
-                    }
-                }
+                // 独立视图：只有它随 smoother 刷新，父视图不动
+                RpmMeterBar(
+                    smoother: rpmSmoother,
+                    scaleMax: rpmStore.current.scaleMax,
+                    redlineConfig: redlineStore.config,
+                    flash: redlineFlash,
+                    amber: amber,
+                    red: red
+                )
                 .frame(height: 12)
                 // 不在这里加 .animation：rpmRatio 由 60Hz 平滑定时器驱动，
                 // 再叠一层 SwiftUI 动画会和它抢，看起来反而是「弹一下」。
