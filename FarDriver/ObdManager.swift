@@ -623,7 +623,7 @@ final class ObdManager: NSObject, ObservableObject {
     /// 所有候选串口服务（握手失败时换下一个重试）
     private var candidateChars: [(write: CBCharacteristic, notify: CBCharacteristic?)] = []
     /// 带优先级的候选（串口服务优先）
-    private var candidatesWithPriority: [(write: CBCharacteristic, notify: CBCharacteristic?, isSerial: Bool)] = []
+    private var candidatesWithPriority: [(write: CBCharacteristic, notify: CBCharacteristic?, isSerial: Bool, rank: Int)] = []
     /// 服务发现稳定计时器（等服务收齐再握手）
     private var scanSettleTimer: Timer?
     /// 当前试到第几个候选
@@ -2196,12 +2196,35 @@ extension ObdManager: CBPeripheralDelegate {
         //
         //   OBDLink / KONNWEI 等：
         //     FF00 / FFF8 / 49535343（Microchip 透传）
-        let knownSerialServices: [String] = [
-            "FFE0", "FFE1", "FFF0", "FFE5", "FF00",
-            "AE00", "6E400001", "18F0", "49535343",
-            "FFD0", "FFB0", "FFA0", "FFF8", "FF10",
+        // ⭐ 串口服务优先级表（数字越小越优先）
+        //
+        // 实测 / 社区确认的 ELM327 BLE 串口服务：
+        //
+        //   18F0  ← Vgate iCar Pro 2S（写 2AF1 / 通知 2AF0）★ 最高优先
+        //   FFE0  ← HM-10 风格（单特征 FFE1 双向）
+        //   FFF0  ← 老款 BLE 克隆（写 FFF2 / 通知 FFF1）
+        //   AE00  ← B02-Z 这种
+        //   6E400001 ← Nordic UART（写 0002 / 通知 0003）
+        //   49535343 ← Microchip 透传
+        //
+        // 注意：iCar Pro 2S 同时有 FF12 服务，那个不是串口，别选错。
+        let serialPriority: [(uuid: String, rank: Int)] = [
+            ("18F0",     1),   // iCar Pro 2S ★
+            ("FFE0",     2),   // HM-10
+            ("FFF0",     3),   // 老款克隆
+            ("AE00",     4),   // B02-Z
+            ("6E400001", 5),   // Nordic
+            ("49535343", 6),   // Microchip
+            ("FFE5",     7),
+            ("FF00",     8),
+            ("FFD0",     9),
+            ("FFB0",    10),
+            ("FFA0",    11),
+            ("FFF8",    12),
+            ("FF10",    13),
         ]
-        let isSerial = knownSerialServices.contains { uuid.contains($0) }
+        let serialRank = serialPriority.first { uuid.contains($0.uuid) }?.rank ?? 99
+        let isSerial = serialRank < 99
 
         // 未知服务也可能有可写 + 通知特征（通用透传），
         // 只要不是系统服务（180A/180F 等）就允许当候选
@@ -2225,6 +2248,15 @@ extension ObdManager: CBPeripheralDelegate {
             let canNotify = c.properties.contains(.notify)
                 || c.properties.contains(.indicate)
 
+            // 每个特征都记一笔，方便诊断新适配器
+            var props: [String] = []
+            if c.properties.contains(.read) { props.append("read") }
+            if c.properties.contains(.write) { props.append("write") }
+            if c.properties.contains(.writeWithoutResponse) { props.append("writeNR") }
+            if c.properties.contains(.notify) { props.append("notify") }
+            if c.properties.contains(.indicate) { props.append("indicate") }
+            appendLog("  特征 \(c.uuid.uuidString) [\(props.isEmpty ? "无" : props.joined(separator: ","))]")
+
             if canWrite && canNotify, fullDuplex == nil {
                 fullDuplex = c
             }
@@ -2239,7 +2271,35 @@ extension ObdManager: CBPeripheralDelegate {
         // 全双工时，通知也用同一个（发了才回）
         if let fd = fullDuplex { notifChar = fd }
 
-        guard let w = writeChar else { return }
+        // iCar Pro 2S 的 18F0 服务里：
+        //   2AF1 = 写（可能在 properties 里标记为 write 或 writeNR）
+        //   2AF0 = 通知
+        if uuid.contains("18F0") {
+            appendLog("  ℹ️ 检测到 iCar Pro 2S 服务 (18F0)")
+        }
+
+        guard let w = writeChar else {
+            // 兜底：某些固件（如 iCar Pro 2S 的 FF12）可能把特征属性标错，
+            // 只报 notify 不报 write。这时用第一个 notify 特征试试。
+            if let firstNotify = chars.first(where: {
+                $0.properties.contains(.notify) || $0.properties.contains(.indicate)
+            }) {
+                appendLog("  ⚠️ 服务 \(uuid) 无写特征，改用 notify 特征 \(firstNotify.uuid.uuidString) 尝试")
+                let entry = (write: firstNotify, notify: firstNotify, isSerial: isSerial, rank: serialRank)
+                candidatesWithPriority.append(entry)
+                candidateChars.append((write: firstNotify, notify: firstNotify))
+
+                scanSettleTimer?.invalidate()
+                let t = Timer(timeInterval: 0.6, repeats: false) { [weak self] _ in
+                    self?.pickAndStart()
+                }
+                RunLoop.main.add(t, forMode: .common)
+                scanSettleTimer = t
+            } else {
+                appendLog("  ⚠️ 服务 \(uuid) 里没有任何可用特征")
+            }
+            return
+        }
 
         // 系统服务（180A 设备信息 / 180F 电量 / 1812 HID 等）跳过
         if isSystemService {
@@ -2249,11 +2309,11 @@ extension ObdManager: CBPeripheralDelegate {
 
         // 收集所有候选：
         //   串口服务排前面，未知服务排后面（新增设备也能试）
-        let entry = (write: w, notify: notifChar, isSerial: isSerial)
+        let entry = (write: w, notify: notifChar, isSerial: isSerial, rank: serialRank)
         candidatesWithPriority.append(entry)
         candidateChars.append((write: w, notify: notifChar))
 
-        appendLog("< 候选 \(uuid) 写=\(w.uuid.uuidString) \(isSerial ? "[串口]" : "[未知]")")
+        appendLog("< 候选 \(uuid) 写=\(w.uuid.uuidString) \(isSerial ? "[串口 rank=\(serialRank)]" : "[未知]")")
 
         // ⚠️ 关键改动：不再「第一个服务就开始握手」。
         //
@@ -2278,11 +2338,11 @@ extension ObdManager: CBPeripheralDelegate {
             return
         }
 
-        // 排序：串口服务优先，其次按 notify 存在与否
+        // 排序：rank 小的优先（18F0 最高），未知服务排最后
         let sorted = candidatesWithPriority.sorted { a, b in
-            if a.isSerial != b.isSerial { return a.isSerial }
-            if (a.notify != nil) != (b.notify != nil) { return a.notify != nil }
-            return false
+            if a.rank != b.rank { return a.rank < b.rank }
+            // 同 rank 时，有 notify 的优先
+            return (a.notify != nil) && (b.notify == nil)
         }
 
         guard let best = sorted.first else { return }
