@@ -622,6 +622,10 @@ final class ObdManager: NSObject, ObservableObject {
     private var initStarted = false
     /// 所有候选串口服务（握手失败时换下一个重试）
     private var candidateChars: [(write: CBCharacteristic, notify: CBCharacteristic?)] = []
+    /// 带优先级的候选（串口服务优先）
+    private var candidatesWithPriority: [(write: CBCharacteristic, notify: CBCharacteristic?, isSerial: Bool)] = []
+    /// 服务发现稳定计时器（等服务收齐再握手）
+    private var scanSettleTimer: Timer?
     /// 当前试到第几个候选
     private var candidateIndex = 0
 
@@ -1092,6 +1096,7 @@ final class ObdManager: NSObject, ObservableObject {
 
     // MARK: - 初始化
     private func beginInit() {
+        initStarted = true      // 标记握手已开始，避免重复触发
         status = .initializing
         ready = false
         handshakeLog.removeAll()
@@ -2112,6 +2117,9 @@ extension ObdManager: CBCentralManagerDelegate {
         ObdValueStore.shared.clear()
         initStarted = false
         candidateChars.removeAll()
+        candidatesWithPriority.removeAll()
+        scanSettleTimer?.invalidate()
+        scanSettleTimer = nil
         candidateIndex = 0
         stopPolling()
         status = .disconnected
@@ -2138,6 +2146,19 @@ extension ObdManager: CBPeripheralDelegate {
         for s in services {
             peripheral.discoverCharacteristics(nil, for: s)
         }
+
+        // 兜底：1.2 秒后如果还没选出特征（某些服务的回调可能延迟或不来），
+        // 就用已收集到的候选强制开始
+        scanSettleTimer?.invalidate()
+        let t = Timer(timeInterval: 1.2, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            if self.txChar == nil {
+                self.appendLog("⏱ 服务发现超时，用已收集的候选强制开始")
+                self.pickAndStart()
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        scanSettleTimer = t
     }
 
     func peripheral(_ peripheral: CBPeripheral,
@@ -2154,20 +2175,40 @@ extension ObdManager: CBPeripheralDelegate {
         //    之前每个服务的回调都会触发 beginInit()，
         //    结果握手被并发跑了好几遍，互相把 pendingCommand 覆盖掉，
         //    表现就是只有第一条 ATZ 有回应，后面全部超时。
+        // 已连接成功或握手进行中就不再处理
         if ready || initStarted {
             return
         }
-        initStarted = true
+        // 注意：这里不再设 initStarted = true
+        // 要等所有服务收齐、选出最佳特征后才开始握手（见 pickAndStart）
 
-        // 已知的 BLE 串口特征：
-        //   FFE0 → FFE1
-        //   FFF0 → FFF1/FFF2   ← 这台是这种
-        //   AE00 → AE01(写) / AE02(通知)  ← 这台实际用的是这个
-        //   Nordic → 6E400002 / 6E400003
-        let isSerial = uuid.contains("FFE0")
-            || uuid.contains("FFF0")
-            || uuid.contains("AE00")
-            || uuid.contains("6E400001")
+        // 已知的 BLE 串口服务（持续补充）：
+        //
+        //   老款 ELM327 常用：
+        //     FFE0 → FFE1（全双工）
+        //     FFF0 → FFF1(通知) / FFF2(写)   ← B02-Z 这种
+        //     AE00 → AE01(写) / AE02(通知)
+        //     Nordic UART：6E400001 → 6E400002(写) / 6E400003(通知)
+        //
+        //   Vgate iCar Pro 2S（新款，2024+）：
+        //     常见 FFE0 和 FFE1 都有，但也有用 18F0 / FFF0 变体的
+        //     部分固件把服务放在 1234 段
+        //
+        //   OBDLink / KONNWEI 等：
+        //     FF00 / FFF8 / 49535343（Microchip 透传）
+        let knownSerialServices: [String] = [
+            "FFE0", "FFE1", "FFF0", "FFE5", "FF00",
+            "AE00", "6E400001", "18F0", "49535343",
+            "FFD0", "FFB0", "FFA0", "FFF8", "FF10",
+        ]
+        let isSerial = knownSerialServices.contains { uuid.contains($0) }
+
+        // 未知服务也可能有可写 + 通知特征（通用透传），
+        // 只要不是系统服务（180A/180F 等）就允许当候选
+        let stripUUID = uuid.replacingOccurrences(of: "-", with: "").uppercased()
+        let isSystemService = stripUUID.hasPrefix("180")
+            || stripUUID.hasPrefix("181")
+            || stripUUID.hasPrefix("182")
 
         var writeChar: CBCharacteristic?
         var notifChar: CBCharacteristic?
@@ -2198,31 +2239,64 @@ extension ObdManager: CBPeripheralDelegate {
         // 全双工时，通知也用同一个（发了才回）
         if let fd = fullDuplex { notifChar = fd }
 
-        // 串口服务里优先；非串口服务只在还没有 tx 时兜底
         guard let w = writeChar else { return }
-        if !isSerial && txChar != nil { return }
 
-        // 收集所有候选（握手失败时依次尝试）
-        candidateChars.append((write: w, notify: notifChar))
-
-        // 如果还没开始过握手，就用这个服务的特征起手
-        if initStarted, txChar != nil {
-            appendLog("< 已记录候选服务 \(uuid)，当前握手不受影响")
+        // 系统服务（180A 设备信息 / 180F 电量 / 1812 HID 等）跳过
+        if isSystemService {
+            appendLog("< 跳过系统服务 \(uuid)")
             return
         }
 
-        txChar = w
-        txNeedsResponse = w.properties.contains(.write)
+        // 收集所有候选：
+        //   串口服务排前面，未知服务排后面（新增设备也能试）
+        let entry = (write: w, notify: notifChar, isSerial: isSerial)
+        candidatesWithPriority.append(entry)
+        candidateChars.append((write: w, notify: notifChar))
 
-        let target = notifChar ?? w
+        appendLog("< 候选 \(uuid) 写=\(w.uuid.uuidString) \(isSerial ? "[串口]" : "[未知]")")
+
+        // ⚠️ 关键改动：不再「第一个服务就开始握手」。
+        //
+        // iCar Pro 2S 会连续发现好几个服务，
+        // 第一个可能不是串口服务（比如 FEPS 编程服务），
+        // 之前的逻辑会立刻用它开始握手 → 全部超时 → 连接失败。
+        //
+        // 新逻辑：等 0.6 秒把所有服务收齐，挑优先级最高的那个开始。
+        scanSettleTimer?.invalidate()
+        let t = Timer(timeInterval: 0.6, repeats: false) { [weak self] _ in
+            self?.pickAndStart()
+        }
+        RunLoop.main.add(t, forMode: .common)
+        scanSettleTimer = t
+    }
+
+    /// 等所有服务发现完后，挑最合适的特征开始握手
+    private func pickAndStart() {
+        guard !initStarted, txChar == nil else { return }
+        guard !candidatesWithPriority.isEmpty else {
+            appendLog("⚠️ 没找到可用的写特征")
+            return
+        }
+
+        // 排序：串口服务优先，其次按 notify 存在与否
+        let sorted = candidatesWithPriority.sorted { a, b in
+            if a.isSerial != b.isSerial { return a.isSerial }
+            if (a.notify != nil) != (b.notify != nil) { return a.notify != nil }
+            return false
+        }
+
+        guard let best = sorted.first else { return }
+
+        txChar = best.write
+        txNeedsResponse = best.write.properties.contains(.write)
+
+        let target = best.notify ?? best.write
         notifyChar = target
-        peripheral.setNotifyValue(true, for: target)
+        peripheral?.setNotifyValue(true, for: target)
 
-        appendLog("< 选用 写=\(w.uuid.uuidString) 通知=\(target.uuid.uuidString)")
+        appendLog("< 选用 写=\(best.write.uuid.uuidString) 通知=\(target.uuid.uuidString)")
 
-        // 诊断页要用：刷新特征列表
         buildCharList()
-
         beginInit()
     }
 
