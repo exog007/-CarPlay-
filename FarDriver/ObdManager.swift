@@ -1438,6 +1438,10 @@ final class ObdManager: NSObject, ObservableObject {
                 // 摩托固定 GPS，不查 OBD 车速，这个值用不到
                 return 0.8
             }
+            // 手动选了型号就用型号参数
+            let manual = AdapterModel.current.speedInterval
+            if manual > 0 { return manual }
+            // 自动：按实测往返时间
             let rtt = ObdManager.shared.avgRttMs
             if rtt <= 0 { return 0.4 }
             if rtt < 30  { return 0.15 }      // 快适配器：车速也能高频
@@ -1455,7 +1459,10 @@ final class ObdManager: NSObject, ObservableObject {
         ///
         /// 这样 2S 的带宽能真正发挥出来，而老适配器也不会被拖垮。
         static var dashInterval: TimeInterval {
-            // 用共享实例的实测往返时间决定
+            // 手动选了型号就用型号参数
+            let manual = AdapterModel.current.dashInterval
+            if manual > 0 { return manual }
+            // 自动：按实测往返时间
             let rtt = ObdManager.shared.avgRttMs
             if rtt <= 0 { return 3.0 }        // 还没测出来，给中等
             if rtt < 30  { return 1.2 }       // 快适配器（2S）→ 1.2 秒
@@ -1472,6 +1479,8 @@ final class ObdManager: NSObject, ObservableObject {
 
         /// 全量模式下后台数据的间隔（数据页里才用）
         static var extraInterval: TimeInterval {
+            let manual = AdapterModel.current.extraInterval
+            if manual > 0 { return manual }
             let rtt = ObdManager.shared.avgRttMs
             if rtt <= 0 { return 5.0 }
             if rtt < 30  { return 2.0 }       // 2S：2 秒轮一遍所有 PID
@@ -1547,13 +1556,18 @@ final class ObdManager: NSObject, ObservableObject {
             //   2S（RTT<30ms）→ 一次 8 条，很快填满网格
             //   老款（RTT≈60ms）→ 3 条
             //   慢车（RTT>120ms）→ 2 条
-            let rtt = Self.sharedRttMs
             let maxPerCycle: Int
-            if rtt <= 0        { maxPerCycle = 3 }
-            else if rtt < 30   { maxPerCycle = 8 }
-            else if rtt < 60   { maxPerCycle = 5 }
-            else if rtt < 120  { maxPerCycle = 3 }
-            else               { maxPerCycle = 2 }
+            let manualMax = AdapterModel.current.maxPerCycle
+            if manualMax > 0 {
+                maxPerCycle = manualMax
+            } else {
+                let rtt = Self.sharedRttMs
+                if rtt <= 0        { maxPerCycle = 3 }
+                else if rtt < 30   { maxPerCycle = 8 }
+                else if rtt < 60   { maxPerCycle = 5 }
+                else if rtt < 120  { maxPerCycle = 3 }
+                else               { maxPerCycle = 2 }
+            }
 
             var picked = 0
             for c in extras {

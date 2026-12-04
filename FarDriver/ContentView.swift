@@ -862,6 +862,9 @@ struct SettingsView: View {
     @AppStorage("speedSource.ym") private var speedSourceYm: SpeedSource = .obd
     @AppStorage("speedSource.moto") private var speedSourceMoto: SpeedSource = .obd
 
+    /// 适配器型号（影响轮询频率）
+    @AppStorage("adapterModel") private var adapterModel: AdapterModel = .auto
+
     /// GPS 刷新率档位（全局设置，不分数据源）
     @AppStorage("gpsRefreshRate") private var gpsRefreshRate: GpsRefreshRate = .fast
 
@@ -1344,6 +1347,45 @@ struct SettingsView: View {
                         }
                     } footer: {
                         Text("连上了但读不到数据时用「一键自动探测协议」：会自动把 9 种 OBD 协议全试一遍，找到能通的就自动设好。")
+                    }
+
+                    // 适配器型号（决定轮询频率）
+                    Section {
+                        ForEach(AdapterModel.allCases) { m in
+                            Button {
+                                adapterModel = m
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: m == .auto
+                                          ? "wand.and.stars"
+                                          : (m == .iCarPro2S ? "bolt.fill" : "car.fill"))
+                                        .font(.system(size: 15))
+                                        .foregroundStyle(adapterModel == m
+                                                         ? themeMgr.color(.ok)
+                                                         : themeMgr.secondary)
+                                        .frame(width: 22)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(m.title)
+                                            .font(.subheadline)
+                                            .foregroundStyle(themeMgr.foreground)
+                                        Text(m.subtitle)
+                                            .font(.caption2)
+                                            .foregroundStyle(themeMgr.secondary)
+                                    }
+                                    Spacer(minLength: 4)
+                                    if adapterModel == m {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundStyle(themeMgr.color(.ok))
+                                    }
+                                }
+                                .padding(.vertical, 2)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    } header: {
+                        Text("适配器型号")
+                    } footer: {
+                        Text("决定轮询频率。新款 iCar Pro 2S 带宽大，可以更频繁地读取。\n\n· 自动识别：按实测往返时间判断（推荐）\n· iCar Pro：车速 0.4 秒 / 其它 3 秒\n· iCar Pro 2S：车速 0.15 秒 / 其它 1.2 秒，数据页每轮读 8 条\n\n如果自动识别不准，可以手动指定。")
                     }
 
                     // 速度来源（摩托车固定 GPS，不显示）
