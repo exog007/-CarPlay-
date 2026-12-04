@@ -40,23 +40,23 @@ final class RpmSmoother: ObservableObject {
 
     // MARK: - 配置
 
+    /// 配置（每次都从 store 读，改了立即生效）
+    private var config: RpmSmoothConfig { RpmSmoothStore.shared.config }
+
     /// 基础追赶系数（每帧走剩余差值的比例）
-    ///
-    /// 0.30 @ 60Hz → 约 0.08 秒追到 90%
-    private let factorSmall: Double = 0.30
+    private var factorSmall: Double { config.smoothness }
     /// 大跳变时更跟脚
-    private let factorBig: Double = 0.50
+    private var factorBig: Double { min(0.85, config.smoothness * 1.67) }
     /// 多大的跳变算「大」
     private let bigJump: Double = 3000
 
     /// 最多外推多久（秒）
-    ///
-    /// 数据通常 0.2~1 秒来一次，外推 1.2 秒够覆盖，
-    /// 再长就不可信了（可能已经收油但还没收到新点）。
-    private let maxExtrapolation: Double = 1.2
+    private var maxExtrapolation: Double { config.extrapolation }
 
     /// 外推的速度上限（rpm/秒），防止飞出去
     private let maxTrend: Double = 8000
+
+
 
     // MARK: - 内部状态
 

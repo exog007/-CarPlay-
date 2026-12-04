@@ -10,6 +10,7 @@ struct AppearanceView: View {
     @ObservedObject var themeMgr: ThemeManager
     @ObservedObject var rpmStore = RpmDisplayStore.shared
     @ObservedObject var redlineStore = RedlineStore.shared
+    @ObservedObject var smoothStore = RpmSmoothStore.shared
     /// 爆闪设置页
     @State private var showRedline = false
     @Environment(\.dismiss) private var dismiss
@@ -128,6 +129,60 @@ struct AppearanceView: View {
             ForEach(DataSource.allCases) { src in
                 rpmBlock(for: src)
             }
+            // 转速平滑与预测（补偿 OBD 数据慢）
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: "waveform.path")
+                        .font(.system(size: 11))
+                        .foregroundStyle(themeMgr.secondary)
+                    Text("转速平滑")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(themeMgr.secondary)
+                    Spacer()
+                    Text("\(smoothStore.config.smoothnessLabel) · \(smoothStore.config.extrapolationLabel)")
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundStyle(themeMgr.color(.ok))
+                }
+
+                // 平滑度
+                HStack(spacing: 6) {
+                    Text("平滑度")
+                        .font(.caption2)
+                        .foregroundStyle(themeMgr.foreground)
+                        .frame(width: 44, alignment: .leading)
+                    Slider(value: Binding(
+                        get: { smoothStore.config.smoothness },
+                        set: { v in
+                            var c = smoothStore.config
+                            c.smoothness = v
+                            smoothStore.config = c
+                        }
+                    ), in: 0.10...0.80, step: 0.01)
+                    .tint(themeMgr.color(.power))
+                }
+
+                // 预测时长
+                HStack(spacing: 6) {
+                    Text("预测")
+                        .font(.caption2)
+                        .foregroundStyle(themeMgr.foreground)
+                        .frame(width: 44, alignment: .leading)
+                    Slider(value: Binding(
+                        get: { smoothStore.config.extrapolation },
+                        set: { v in
+                            var c = smoothStore.config
+                            c.extrapolation = v
+                            smoothStore.config = c
+                        }
+                    ), in: 0.0...1.5, step: 0.05)
+                    .tint(themeMgr.color(.ok))
+                }
+
+                Text("OBD 转速约 0.8 秒才来一个新点。\n· 平滑度：越大跟得越紧（可能抖），越小越柔和（可能拖）\n· 预测：按趋势外推填补空档，0 = 关闭（最准但最卡）")
+                    .font(.caption2)
+                    .foregroundStyle(themeMgr.secondary)
+            }
+
             // 顶满爆闪设置入口
             Button {
                 showRedline = true
