@@ -216,21 +216,14 @@ struct ContentView: View {
                 // 用 fullScreenCover 而不是 sheet：
                 // sheet 在横屏下每次方向变化都会重建，导致点开子设置时被弹掉。
                 // fullScreenCover 是独立的全屏 controller，方向变化不重建。
-                // 设置页：独立全屏 controller，打开期间禁用旋转
-                .onChange(of: showSettings) { _, isOpen in
-                    // 打开设置那一刻切竖屏（只这一次），
-                    // 不能放在 SettingsView.onAppear 里——那个每次子页面的 sheet
-                    // 弹出/关闭都会触发，导致设置页被销毁重建。
-                    if isOpen {
-                        switchToPortraitOnce()
-                    }
-                }
+                // 设置页：独立全屏 controller，跟随当前方向（横屏时就横屏显示）
                 .fullScreenCover(isPresented: $showSettings, onDismiss: {
-                    // 关掉设置后，如果用户开了「直接进竞技仪表」就恢复横屏
-                    if BluetoothMemory.launchInSportMode {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                            applyOrientation(true)
-                        }
+                    // 关掉设置后恢复之前的方向状态：
+                    //   forceLandscape 为 true（用户之前是横屏）→ 恢复横屏
+                    //   否则保持竖屏
+                    let wantLandscape = UserDefaults.standard.bool(forKey: "forceLandscape")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                        applyOrientation(wantLandscape)
                     }
                 }) {
                     SettingsView(mgr: mgr)
@@ -245,12 +238,8 @@ struct ContentView: View {
             }
             .preferredColorScheme(themeMgr.isLight ? .light : .dark)
             .onAppear {
-                print("[ContentView] onAppear, showSettings=\(showSettings), landscapeRequested=\(landscapeRequested)")
                 // 设置页打开时不要旋转：旋转会重建视图树，把设置页弹掉
-                guard !showSettings else {
-                    print("[ContentView] onAppear - 设置页打开中，跳过旋转")
-                    return
-                }
+                guard !showSettings else { return }
                 // 记下用户上次选的横屏状态
                 landscapeRequested = UserDefaults.standard.bool(forKey: "forceLandscape")
                 if landscapeRequested {
@@ -325,15 +314,6 @@ struct ContentView: View {
         landscapeRequested = target
         UserDefaults.standard.set(target, forKey: "forceLandscape")
         applyOrientation(target)
-    }
-
-    /// 打开设置页时切竖屏（只调一次，不重复触发）
-    private func switchToPortraitOnce() {
-        guard #available(iOS 16.0, *) else { return }
-        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
-        print("[Orientation] switchToPortraitOnce")
-        let prefs = UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: .portrait)
-        scene.requestGeometryUpdate(prefs) { _ in }
     }
 
     private func applyOrientation(_ landscape: Bool) {
