@@ -264,7 +264,7 @@ struct SettingsSubview: View {
 
             ForEach(ObdManager.shared.discovered, id: \.id) { dev in
                 Button {
-                    ObdManager.shared.connect(dev.id)
+                    ObdManager.shared.connect(to: dev.id)
                 } label: {
                     HStack {
                         Text(dev.name)
