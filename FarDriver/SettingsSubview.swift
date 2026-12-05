@@ -57,6 +57,9 @@ struct SettingsSubview: View {
         }
         .navigationTitle(page.title)
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showObdDebug) {
+            ObdDebugView(themeMgr: themeMgr, autoStartProbe: autoProbeOnOpen)
+        }
         .sheet(isPresented: $showAppearance) {
             AppearanceView(themeMgr: themeMgr)
         }
@@ -287,9 +290,6 @@ struct SettingsSubview: View {
             Text(dataSource == .motorcycle ? "摩托车 OBD 适配器" : "OBD2 适配器")
         } footer: {
             Text("支持 Vgate iCar Pro / iCar Pro 2S / V-Link / ELM327 等标准 BLE 适配器。\n适配器必须是 BLE 版（蓝牙 4.0+），经典蓝牙版 iOS 连不上。")
-        }
-        .sheet(isPresented: $showObdDebug) {
-            ObdDebugView(themeMgr: themeMgr, autoStartProbe: autoProbeOnOpen)
         }
     }
 
@@ -603,9 +603,6 @@ struct SettingsSubview: View {
             Text("调试")
         } footer: {
             Text("看到完整的 AT 指令收发、握手过程、支持的 PID 列表。")
-        }
-        .sheet(isPresented: $showObdDebug) {
-            ObdDebugView(themeMgr: themeMgr, autoStartProbe: autoProbeOnOpen)
         }
     }
 
