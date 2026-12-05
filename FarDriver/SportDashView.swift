@@ -1476,19 +1476,15 @@ struct SportDashView: View {
                 divider
                 bottomCell("节气门", obdThrottleText, "%", themeMgr.color(.rpm))
                 divider
-                // 摩托车不显示负荷（很多摩托 ECU 不上报 0104），改用点火提前角
-                if dataSource == .motorcycle {
-                    bottomCell("点火", obdTimingText, "°", amber)
-                } else {
-                    bottomCell("负荷", obdLoadText, "%", amber)
-                }
+                // 所有 OBD 数据源统一：点火提前角 + 小计里程平均油耗
+                //
+                // 之前汽车显示「负荷 / 怠速油耗」：
+                //   · 负荷（PID 0104）很多车不上报
+                //   · 怠速油耗（PID 015E）支持率也低
+                // 改成和摩托一致的两项，实用价值更高。
+                bottomCell("点火", obdTimingText, "°", amber)
                 divider
-                // 摩托车显示「小计里程的平均油耗」，其它 OBD 显示怠速油耗
-                if dataSource == .motorcycle {
-                    bottomCell("油耗", trip.consumptionText, "L/100", amber)
-                } else {
-                    bottomCell("怠速油耗", obdIdleFuelText, "L/h", themeMgr.color(.ok))
-                }
+                bottomCell("油耗", trip.consumptionText, "L/100", amber)
             } else {
                 // ── 远驱模式：电动车数据 ──
                 bottomCell("电压", String(format: "%.1f", mgr.data.voltage), "V",
@@ -1535,11 +1531,6 @@ struct SportDashView: View {
         guard let t = obd.reading.throttle else { return "—" }
         return String(format: "%.0f", t)
     }
-    private var obdLoadText: String {
-        guard let l = obd.reading.engineLoad else { return "—" }
-        return String(format: "%.0f", l)
-    }
-
     /// 点火提前角（PID 0E，单位「度」）
     ///
     /// 摩托车用这个替代「负荷」：
@@ -1558,32 +1549,6 @@ struct SportDashView: View {
         guard pct >= 0, pct <= 105 else { return "—" }
         return String(format: "%.0f", pct)
     }
-    /// 怠速油耗（L/h）
-    ///
-    /// 停车怠速时的燃烧速率：
-    ///   · 有 PID 5E（燃油消耗率）直接读
-    ///   · 没有就用 MAF 推算（÷ 空燃比 ÷ 汽油密度）
-    ///   · 车速太高时（在跑）不算怠速，显示 —
-    private var obdIdleFuelText: String {
-        // 在跑就不算怠速（3 km/h 以下视为停驶）
-        let speed = obd.reading.speedKmh ?? 0
-        guard speed <= 3 else { return "—" }
-
-        // ① 燃油消耗率 L/h
-        if let rate = obd.reading.fuelRate, rate > 0 {
-            return String(format: "%.1f", rate)
-        }
-        // ② MAF 推算
-        if let maf = obd.reading.maf, maf > 0 {
-            // MAF g/s → 燃油 L/h：÷空燃比 14.7 ÷ 汽油密度 745 g/L × 3600
-            let fuelGs = maf / 14.7
-            let lph = fuelGs * 3600 / 745
-            guard lph >= 0, lph < 20 else { return "—" }
-            return String(format: "%.1f", lph)
-        }
-        return "—"
-    }
-
     private var obdLowVoltage: Bool {
         guard let v = obd.reading.batteryVoltage else { return false }
         return v < batteryLow
