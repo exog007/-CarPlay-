@@ -58,8 +58,10 @@ struct SportDashView: View {
     /// OBD2 数据（汽车/摩托模式）
     @ObservedObject var obd = ObdManager.shared
     /// 报警阈值：改完设置立刻反映到故障灯
-    @AppStorage(AlarmThreshold.coolantHighKey) private var coolantHigh: Double = 105
-    @AppStorage(AlarmThreshold.batteryLowKey) private var batteryLow: Double = 11.8
+    /// 水温报警阈值（按当前数据源）
+    private var coolantHigh: Double { AlarmThreshold.coolantHigh }
+    /// 电压报警阈值（按当前数据源）
+    private var batteryLow: Double { AlarmThreshold.batteryLow }
     /// 当前数据源（跟 @AppStorage 同步，切换后主题立刻换）
     @AppStorage("dataSource") private var dataSource: DataSource = .fardriver
     /// 主题存储：改颜色/背景后触发重绘

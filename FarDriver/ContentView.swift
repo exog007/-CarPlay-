@@ -847,10 +847,7 @@ struct SettingsView: View {
     @AppStorage("obdShowFuelGauge") private var obdShowFuelGauge: Bool = true
     /// 柴油车
     @AppStorage("obdIsDiesel") private var obdIsDiesel: Bool = false
-    /// 水温报警阈值（°C）
-    @AppStorage(AlarmThreshold.coolantHighKey) private var coolantHigh: Double = 105
-    /// 电瓶电压报警阈值（V）
-    @AppStorage(AlarmThreshold.batteryLowKey) private var batteryLow: Double = 11.8
+
     /// 档位显示方式
     @AppStorage("gearDisplayMode") private var gearDisplayMode: GearDisplayMode = .auto
     /// 是否显示档位框
@@ -873,6 +870,66 @@ struct SettingsView: View {
 
     /// 适配器型号（影响轮询频率）
     @AppStorage("adapterModel") private var adapterModel: AdapterModel = .auto
+
+    /// 单个数据源的故障灯阈值块
+    @ViewBuilder
+    private func alarmBlock(for src: DataSource) -> some View {
+        let isCurrent = DataSource.current == src
+        let temp = AlarmThreshold.coolantHigh(src)
+        let volt = AlarmThreshold.batteryLow(src)
+        let isEV = (src == .fardriver)
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: src.icon)
+                    .font(.system(size: 12))
+                    .foregroundStyle(isCurrent ? themeMgr.color(.ok) : themeMgr.secondary)
+                Text(src.shortTitle)
+                    .font(.subheadline)
+                    .foregroundStyle(themeMgr.foreground)
+                if isCurrent {
+                    Text("当前")
+                        .font(.system(size: 9, weight: .bold))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(themeMgr.color(.ok).opacity(0.18))
+                        .foregroundStyle(themeMgr.color(.ok))
+                        .clipShape(Capsule())
+                }
+                Spacer()
+                Text(String(format: "%.0f°C · %.1fV", temp, volt))
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(themeMgr.secondary)
+            }
+
+            // 温度阈值
+            HStack(spacing: 6) {
+                Text(isEV ? "电机温度" : "水温")
+                    .font(.caption2)
+                    .foregroundStyle(themeMgr.secondary)
+                    .frame(width: 50, alignment: .leading)
+                Slider(value: Binding(
+                    get: { AlarmThreshold.coolantHigh(src) },
+                    set: { AlarmThreshold.setCoolantHigh($0, for: src) }
+                ), in: 60...150, step: 1)
+                .tint(themeMgr.color(.warn))
+            }
+
+            // 电压阈值
+            HStack(spacing: 6) {
+                Text(isEV ? "电池电压" : "电瓶电压")
+                    .font(.caption2)
+                    .foregroundStyle(themeMgr.secondary)
+                    .frame(width: 50, alignment: .leading)
+                Slider(value: Binding(
+                    get: { AlarmThreshold.batteryLow(src) },
+                    set: { AlarmThreshold.setBatteryLow($0, for: src) }
+                ), in: isEV ? 50...80 : 9.0...13.0, step: isEV ? 0.5 : 0.1)
+                .tint(themeMgr.color(.warn))
+            }
+        }
+        .padding(.vertical, 4)
+    }
 
     /// 启动时如果选的是已隐藏的 ymobd，自动切回标准 OBD2
     private func migrateHiddenSource() {
@@ -1630,43 +1687,15 @@ struct SettingsView: View {
                         }
                     }
 
+                    // 故障灯阈值（四个数据源各自独立）
                     Section {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text("水温高于")
-                                    .foregroundStyle(themeMgr.foreground)
-                                Spacer()
-                                Text(String(format: "%.0f °C", coolantHigh))
-                                    .font(.system(.footnote, design: .monospaced))
-                                    .foregroundStyle(themeMgr.color(.warn))
-                            }
-                            Slider(value: $coolantHigh, in: 80...130, step: 1)
-                                .tint(themeMgr.color(.warn))
-                        }
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text("电瓶电压低于")
-                                    .foregroundStyle(themeMgr.foreground)
-                                Spacer()
-                                Text(String(format: "%.1f V", batteryLow))
-                                    .font(.system(.footnote, design: .monospaced))
-                                    .foregroundStyle(themeMgr.color(.warn))
-                            }
-                            Slider(value: $batteryLow, in: 9.0...13.0, step: 0.1)
-                                .tint(themeMgr.color(.warn))
-                        }
-
-                        Button {
-                            coolantHigh = 105
-                            batteryLow = 11.8
-                        } label: {
-                            Label("恢复默认（105°C / 11.8V）", systemImage: "arrow.counterclockwise")
+                        ForEach(DataSource.allCases) { src in
+                            alarmBlock(for: src)
                         }
                     } header: {
-                        Text("故障灯阈值")
+                        Text("故障灯阈值（每个数据源独立）")
                     } footer: {
-                        Text("超过水温阈值 → 水温灯亮\n低于电压阈值 → 电瓶灯亮\n\n这些阈值只管 OBD2 模式；远驱模式仍按 MOS 温度和电量判断。")
+                        Text("超过温度阈值 → 温度灯亮\n低于电压阈值 → 电瓶灯亮\n\n每个数据源各记各的，切车不影响。\n\n默认值：\n· 远驱：105°C / 63V（72V 铅酸）\n· 汽车：105°C / 11.8V\n· 摩托：110°C / 11.8V")
                     }
                 }
 

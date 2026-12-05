@@ -237,31 +237,91 @@ enum GearDisplayMode: String, CaseIterable, Identifiable {
 /// 仪表这边通过这里读，保证两边一致。
 enum AlarmThreshold {
 
-    /// 水温报警阈值（°C）的 UserDefaults key
-    static let coolantHighKey = "alarmCoolantHigh"
-    /// 电瓶电压报警阈值（V）的 UserDefaults key
-    static let batteryLowKey = "alarmBatteryLow"
-
-    /// 水温报警阈值（°C），高于它就亮水温灯
+    /// 每个数据源独立的 key
     ///
-    /// 默认 105：正常水温 85~95，超过 105 已经是过热
-    static var coolantHigh: Double {
-        get {
-            let v = UserDefaults.standard.double(forKey: coolantHighKey)
-            return v > 0 ? v : 105
-        }
-        set { UserDefaults.standard.set(newValue, forKey: coolantHighKey) }
+    /// 用 storageKey 后缀区分：
+    ///   alarmCoolantHigh.fd    远驱（电摩）
+    ///   alarmCoolantHigh.ym    ymobd
+    ///   alarmCoolantHigh.obd   标准汽车
+    ///   alarmCoolantHigh.moto  摩托车
+    static func coolantHighKey(_ src: DataSource) -> String {
+        "alarmCoolantHigh.\(src.storageKey)"
+    }
+    static func batteryLowKey(_ src: DataSource) -> String {
+        "alarmBatteryLow.\(src.storageKey)"
     }
 
-    /// 电瓶电压报警阈值（V），低于它就亮电瓶灯
+    /// 兼容旧代码的 key（指向当前数据源）
+    static var coolantHighKey: String { coolantHighKey(DataSource.current) }
+    static var batteryLowKey: String { batteryLowKey(DataSource.current) }
+
+    /// 某种车的默认水温阈值
     ///
-    /// 默认 11.8：12V 系统熄火约 12.2~12.6，启动后 13.8~14.4，
-    /// 低于 11.8 说明亏电或发电机故障
+    ///   电摩（控制器）：MOS/电机温度，通常不测水温，给个宽松值
+    ///   汽车：88~95 正常，105 过热
+    ///   摩托：95~105 正常（风冷更热），110 过热
+    static func defaultCoolantHigh(_ src: DataSource) -> Double {
+        switch src {
+        case .fardriver:  return 105
+        case .obd2, .obdYmobd: return 105
+        case .motorcycle: return 110
+        }
+    }
+
+    /// 某种车的默认电压阈值
+    ///
+    ///   电摩：72V 系统（铅酸 63~84V，锂电 60~84V），阈值另算
+    ///   汽车/摩托：12V 系统，11.8V 以下亏电
+    static func defaultBatteryLow(_ src: DataSource) -> Double {
+        switch src {
+        case .fardriver:  return 63.0     // 72V 铅酸放空点
+        case .obd2, .obdYmobd, .motorcycle: return 11.8
+        }
+    }
+
+    // MARK: - 读当前数据源
+
+    /// 水温报警阈值（°C）
+    static var coolantHigh: Double {
+        get {
+            let src = DataSource.current
+            let v = UserDefaults.standard.double(forKey: coolantHighKey(src))
+            return v > 0 ? v : defaultCoolantHigh(src)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: coolantHighKey(DataSource.current))
+        }
+    }
+
+    /// 电瓶电压报警阈值（V）
     static var batteryLow: Double {
         get {
-            let v = UserDefaults.standard.double(forKey: batteryLowKey)
-            return v > 0 ? v : 11.8
+            let src = DataSource.current
+            let v = UserDefaults.standard.double(forKey: batteryLowKey(src))
+            return v > 0 ? v : defaultBatteryLow(src)
         }
-        set { UserDefaults.standard.set(newValue, forKey: batteryLowKey) }
+        set {
+            UserDefaults.standard.set(newValue, forKey: batteryLowKey(DataSource.current))
+        }
+    }
+
+    // MARK: - 读指定数据源（设置页遍历用）
+
+    static func coolantHigh(_ src: DataSource) -> Double {
+        let v = UserDefaults.standard.double(forKey: coolantHighKey(src))
+        return v > 0 ? v : defaultCoolantHigh(src)
+    }
+
+    static func setCoolantHigh(_ v: Double, for src: DataSource) {
+        UserDefaults.standard.set(v, forKey: coolantHighKey(src))
+    }
+
+    static func batteryLow(_ src: DataSource) -> Double {
+        let v = UserDefaults.standard.double(forKey: batteryLowKey(src))
+        return v > 0 ? v : defaultBatteryLow(src)
+    }
+
+    static func setBatteryLow(_ v: Double, for src: DataSource) {
+        UserDefaults.standard.set(v, forKey: batteryLowKey(src))
     }
 }
