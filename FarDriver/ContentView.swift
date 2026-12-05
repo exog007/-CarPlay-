@@ -213,7 +213,17 @@ struct ContentView: View {
                         }
                     }
                 }
-                .sheet(isPresented: $showSettings) {
+                // 用 fullScreenCover 而不是 sheet：
+                // sheet 在横屏下每次方向变化都会重建，导致点开子设置时被弹掉。
+                // fullScreenCover 是独立的全屏 controller，方向变化不重建。
+                .fullScreenCover(isPresented: $showSettings, onDismiss: {
+                    // 关掉设置后，如果用户开了「直接进竞技仪表」就恢复横屏
+                    if BluetoothMemory.launchInSportMode {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                            applyOrientation(true)
+                        }
+                    }
+                }) {
                     SettingsView(mgr: mgr)
                 }
                 .fullScreenCover(isPresented: $showBms) {
@@ -225,10 +235,14 @@ struct ContentView: View {
             }
             .preferredColorScheme(themeMgr.isLight ? .light : .dark)
             .onAppear {
+                // 设置页打开时不要旋转：旋转会重建视图树，把设置页弹掉
+                guard !showSettings else { return }
                 // 记下用户上次选的横屏状态
                 landscapeRequested = UserDefaults.standard.bool(forKey: "forceLandscape")
                 if landscapeRequested {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        // 再检查一次，避免这 0.35 秒里用户打开了设置
+                        guard !showSettings else { return }
                         applyOrientation(true)
                     }
                 }
@@ -242,7 +256,7 @@ struct ContentView: View {
                 //   ① App 启动的那一刻就切好风格（存储层已设），这里做兜底
                 //   ② 立刻申请横屏，不留延迟
                 //   ③ launchingSport 只在等横屏的这一小段时间里为 true
-                if BluetoothMemory.launchInSportMode {
+                if BluetoothMemory.launchInSportMode && !showSettings {
                     themeMgr.theme.dashStyle = .sport
                     landscapeRequested = true
                     UserDefaults.standard.set(true, forKey: "forceLandscape")
