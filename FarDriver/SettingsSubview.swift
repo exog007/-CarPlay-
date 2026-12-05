@@ -523,9 +523,9 @@ struct SettingsSubview: View {
             Text("远驱模式专用：显示速度 = 转速换算值 × 微调系数。\nOBD 模式直接用 ECU 或 GPS 速度，不需要校准。")
         }
 
-        // 行程统计
+        // 行程统计（ymobd 数据源已隐藏，这里也不显示它）
         Section {
-            ForEach(TripLedger.allCases) { l in
+            ForEach(TripLedger.allCases.filter { $0 != .obdYmobd }) { l in
                 TripRow(ledger: l)
             }
         } header: {
