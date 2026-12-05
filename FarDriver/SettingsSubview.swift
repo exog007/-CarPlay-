@@ -57,6 +57,18 @@ struct SettingsSubview: View {
         }
         .navigationTitle(page.title)
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showAppearance) {
+            AppearanceView(themeMgr: themeMgr)
+        }
+        .sheet(isPresented: $showDashLayout) {
+            DashLayoutEditorView(themeMgr: themeMgr)
+        }
+        .sheet(isPresented: $showBootSound) {
+            BootSoundView(themeMgr: themeMgr)
+        }
+        .sheet(isPresented: $showBootVideo) {
+            BootVideoView(themeMgr: themeMgr)
+        }
     }
 
     // MARK: - ① 外观与启动
@@ -143,18 +155,6 @@ struct SettingsSubview: View {
             }
         } header: {
             Text("个性化")
-        }
-        .sheet(isPresented: $showAppearance) {
-            AppearanceView(themeMgr: themeMgr)
-        }
-        .sheet(isPresented: $showDashLayout) {
-            DashLayoutEditorView(themeMgr: themeMgr)
-        }
-        .sheet(isPresented: $showBootSound) {
-            BootSoundView(themeMgr: themeMgr)
-        }
-        .sheet(isPresented: $showBootVideo) {
-            BootVideoView(themeMgr: themeMgr)
         }
     }
 

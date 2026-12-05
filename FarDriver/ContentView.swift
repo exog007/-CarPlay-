@@ -216,6 +216,7 @@ struct ContentView: View {
                 // 用 fullScreenCover 而不是 sheet：
                 // sheet 在横屏下每次方向变化都会重建，导致点开子设置时被弹掉。
                 // fullScreenCover 是独立的全屏 controller，方向变化不重建。
+                // 设置页：独立全屏 controller，打开期间禁用旋转
                 .fullScreenCover(isPresented: $showSettings, onDismiss: {
                     // 关掉设置后，如果用户开了「直接进竞技仪表」就恢复横屏
                     if BluetoothMemory.launchInSportMode {
@@ -225,6 +226,23 @@ struct ContentView: View {
                     }
                 }) {
                     SettingsView(mgr: mgr)
+                        .interactiveDismissDisabled(true)
+                        .onAppear {
+                            print("[Settings] 打开")
+                            // 打开时把设置页设成竖屏，避免横屏重建
+                            if #available(iOS 16.0, *) {
+                                if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+                                    let prefs = UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: .portrait)
+                                    scene.requestGeometryUpdate(prefs) { _ in }
+                                    for w in scene.windows {
+                                        w.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+                                    }
+                                }
+                            }
+                        }
+                        .onDisappear {
+                            print("[Settings] 关闭")
+                        }
                 }
                 .fullScreenCover(isPresented: $showBms) {
                     AntBmsView(bms: bms, themeMgr: themeMgr)
@@ -235,8 +253,12 @@ struct ContentView: View {
             }
             .preferredColorScheme(themeMgr.isLight ? .light : .dark)
             .onAppear {
+                print("[ContentView] onAppear, showSettings=\(showSettings), landscapeRequested=\(landscapeRequested)")
                 // 设置页打开时不要旋转：旋转会重建视图树，把设置页弹掉
-                guard !showSettings else { return }
+                guard !showSettings else {
+                    print("[ContentView] onAppear - 设置页打开中，跳过旋转")
+                    return
+                }
                 // 记下用户上次选的横屏状态
                 landscapeRequested = UserDefaults.standard.bool(forKey: "forceLandscape")
                 if landscapeRequested {
@@ -314,6 +336,8 @@ struct ContentView: View {
     }
 
     private func applyOrientation(_ landscape: Bool) {
+        // 诊断日志：看在什么情况下被调用
+        print("[Orientation] applyOrientation(\(landscape)) showSettings=\(showSettings)")
         guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
 
         // iOS 16+ 的正式接口：直接请求屏幕几何方向
