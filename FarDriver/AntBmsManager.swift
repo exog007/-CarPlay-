@@ -23,6 +23,23 @@ final class AntBmsManager: NSObject, ObservableObject {
     @Published private(set) var framesReceived = 0
     @Published private(set) var discovered: [(id: UUID, name: String, rssi: Int)] = []
 
+    /// 是否只显示名字带 ANT 的设备
+    ///
+    /// 默认打开：避免蓝牙列表里混进一堆无关设备。
+    /// 关掉后显示所有扫描到的 BLE 设备（调试用）。
+    static var filterByName: Bool {
+        get {
+            // 没设置过时默认 true
+            if UserDefaults.standard.object(forKey: "antFilterByName") == nil {
+                return true
+            }
+            return UserDefaults.standard.bool(forKey: "antFilterByName")
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "antFilterByName")
+        }
+    }
+
     /// 从 BMS 读回来的配置（保护电压、容量等）
     ///
     /// 配置读取功能已经废弃：蚂蚁 BMS 对这批寄存器不回帧，
@@ -287,6 +304,17 @@ extension AntBmsManager: CBCentralManagerDelegate {
                 central.connect(peripheral, options: nil)
                 return
             }
+        }
+
+        // ── 名字过滤 ──
+        //
+        // 开关打开时只收名字带 ANT 的设备（避免一堆无关的 BLE 设备），
+        // 关闭时全部显示。
+        // 注意：自动重连那一步在上面，不受这个过滤影响——
+        // 已记住的设备即使名字不含 ANT 也能连上。
+        if Self.filterByName {
+            let up = name.uppercased()
+            guard up.contains("ANT") else { return }
         }
 
         // 去重 + 加入列表

@@ -637,6 +637,18 @@ struct SettingsSubview: View {
             Text("蓝牙记忆")
         }
 
+        // ANT 保护板蓝牙过滤
+        Section {
+            Toggle("只显示名字含 ANT 的设备", isOn: Binding(
+                get: { AntBmsManager.filterByName },
+                set: { AntBmsManager.filterByName = $0 }
+            ))
+        } header: {
+            Text("ANT 保护板")
+        } footer: {
+            Text("打开时只列出名字带 ANT 的蓝牙设备，避免列表里混进无关设备。\n关闭后显示扫描到的全部 BLE 设备（调试用）。\n\n注：已记住的保护板即使名字不含 ANT 也能自动连上。")
+        }
+
         Section {
             Toggle("OBD 适配器自动连接", isOn: $obdAutoConnect)
         } header: {
